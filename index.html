@@ -136,7 +136,7 @@
     <div class="legal" id="privacy">
       <b>What this stores.</b> Your email address, and the fuel data you enter: weekly rates, fill-up dates, litres, locations, prices and whether each one is paid. Nothing else &mdash; no card numbers, no payment details, no tracking.<br><br>
       Your data is visible only to you. You can export it or delete your account and everything in it at any time from the Balance tab.
-      <div style="margin-top:14px;opacity:.65">build 2026-08-17-b</div>
+      <div style="margin-top:14px;opacity:.65">build 2026-08-17-c</div>
     </div>
   </div>
 
@@ -286,7 +286,7 @@
       <div class="panel hidden" id="proActive">
         <div class="eyebrow">Fuel Card Pro &middot; active</div>
         <div class="hint" id="proUntil" style="margin-top:8px"></div>
-        <button class="linkbtn" id="proManage" style="padding:0;margin-top:10px">Manage subscription</button>
+        <button class="linkbtn hidden" id="proManage" style="padding:0;margin-top:10px">Manage subscription</button>
       </div>
 
       <div id="remindBlock">
@@ -309,7 +309,7 @@
       <div class="legal">
         <b>Your data.</b> Only you can see it. Export it any time above.<br><br>
         <button class="linkbtn danger" id="deleteAcct" style="padding:0">Delete my account and all my data</button>
-        <div style="margin-top:14px;opacity:.65">build 2026-08-17-b &middot; <span id="platStamp"></span><br><span id="widgetStamp" style="word-break:break-word"></span><br><span id="notifStamp" style="word-break:break-word"></span></div>
+        <div style="margin-top:14px;opacity:.65">build 2026-08-17-c &middot; <span id="platStamp"></span><br><span id="widgetStamp" style="word-break:break-word"></span><br><span id="notifStamp" style="word-break:break-word"></span></div>
       </div>
     </div>
   </div>
@@ -349,7 +349,7 @@ window.addEventListener("unhandledrejection",function(e){
 var DAY=86400000;
 var sb=null, user=null, busy=false;
 var state={vat:0.20,cards:["Mine"],rates:[],fills:[],charges:[],showIncVat:false};
-var pro={active:false,price:null,trial:null,expires:null,missing:false,checked:false};
+var pro={active:false,price:null,trial:null,expires:null,missing:false,checked:false,comp:false};
 var view="all", mode="signin";
 var $=function(id){return document.getElementById(id)};
 
@@ -435,9 +435,11 @@ function loadAll(){
     sb.from("settings").select("vat,cards,show_inc_vat").eq("user_id",user.id).maybeSingle(),
     sb.from("rates").select("id,week_start,ex_vat").order("week_start",{ascending:false}),
     sb.from("fills").select("*").order("fill_date",{ascending:false}),
-    sb.from("charges").select("*")
+    sb.from("charges").select("*"),
+    sb.from("entitlements").select("pro").eq("user_id",user.id).maybeSingle()
   ]).then(function(res){
-    res.forEach(function(r){if(r.error)throw r.error;});
+    res.forEach(function(r,i){if(r.error&&i<4)throw r.error;});
+    pro.comp=!!(res[4]&&res[4].data&&res[4].data.pro);
     var s=res[0].data;
     if(s){state.vat=Number(s.vat);state.cards=(Array.isArray(s.cards)&&s.cards.length)?s.cards:["Mine"];state.showIncVat=!!s.show_inc_vat;}
     else{return sb.from("settings").insert({user_id:user.id}).then(function(){});}
@@ -611,7 +613,8 @@ function renderReminders(){
     ? "The Friday nudge repeats weekly. The Sunday one only fires if next week's rate is still missing, or if it's going up and you should fill before midnight."
     : "Reminders only fire in the iPhone app \u2014 this looks like "+platformName()+". Your times are saved and will apply there.";
 }
-function gated(){return isNative()&&!pro.active;}
+function hasPro(){return pro.active||pro.comp;}
+function gated(){return isNative()&&!hasPro();}
 
 function refreshPro(){
   var S=plug("Subscription");
@@ -628,17 +631,19 @@ function refreshPro(){
 }
 
 function renderPro(){
-  var show=isNative()&&pro.checked;
-  $("proBlock").classList.toggle("hidden",!(show&&!pro.active));
-  $("proActive").classList.toggle("hidden",!(show&&pro.active));
+  var show=isNative()&&(pro.checked||pro.comp);
+  $("proBlock").classList.toggle("hidden",!(show&&!hasPro()));
+  $("proActive").classList.toggle("hidden",!(show&&hasPro()));
+  if(pro.comp&&!pro.active){$("proUntil").textContent="Granted on your account \u2014 no subscription needed.";}
   if(pro.price)$("proPrice").textContent=pro.price+" a year";
   $("proTrial").textContent=pro.trial
     ? pro.trial+" free, then "+(pro.price||"the yearly price")+". Cancel any time."
     : (pro.missing?"Product not found \u2014 check the ID in App Store Connect.":"");
-  if(pro.expires){
+  if(pro.expires&&pro.active){
     var d=new Date(pro.expires);
     $("proUntil").textContent="Renews "+d.toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})+".";
   }
+  $("proManage").classList.toggle("hidden",!pro.active);
   $("proTerms").href=TERMS_URL;
   $("proPrivacy").href=PRIVACY_URL;
 }
@@ -669,9 +674,13 @@ function restorePro(){
 function syncNative(){
   if(!isNative())return;
   if(gated()){
-    wstat("included with Pro");nstat("included with Pro");
+    nstat("included with Pro");
     var LN0=plug("LocalNotifications");
     if(LN0)LN0.cancel({notifications:[{id:1},{id:2}]}).catch(function(){});
+    var v0=verdictNow();
+    pushWidget({locked:true,basis:v0.basis,current:null,next:null,
+                state:"idle",text:"Subscribe to see this week's rate",swing:0,
+                updated:new Date().toISOString()});
     return;
   }
   var v=verdictNow();
