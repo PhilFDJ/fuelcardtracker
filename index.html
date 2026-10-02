@@ -136,7 +136,7 @@
     <div class="legal" id="privacy">
       <b>What this stores.</b> Your email address, and the fuel data you enter: weekly rates, fill-up dates, litres, locations, prices and whether each one is paid. Nothing else &mdash; no card numbers, no payment details, no tracking.<br><br>
       Your data is visible only to you. You can export it or delete your account and everything in it at any time from the Balance tab.
-      <div style="margin-top:14px;opacity:.65">build 2026-08-17-c</div>
+      <div style="margin-top:14px;opacity:.65">build 2026-08-17-e</div>
     </div>
   </div>
 
@@ -309,7 +309,7 @@
       <div class="legal">
         <b>Your data.</b> Only you can see it. Export it any time above.<br><br>
         <button class="linkbtn danger" id="deleteAcct" style="padding:0">Delete my account and all my data</button>
-        <div style="margin-top:14px;opacity:.65">build 2026-08-17-c &middot; <span id="platStamp"></span><br><span id="widgetStamp" style="word-break:break-word"></span><br><span id="notifStamp" style="word-break:break-word"></span></div>
+        <div style="margin-top:14px;opacity:.65">build 2026-08-17-e &middot; <span id="platStamp"></span><br><span id="widgetStamp" style="word-break:break-word"></span><br><span id="notifStamp" style="word-break:break-word"></span></div>
       </div>
     </div>
   </div>
@@ -331,6 +331,10 @@ var SUPABASE_ANON_KEY = "sb_publishable_k0my-XZ-Lck-OCDJIxsoCQ_7FgQzbVm";
 var SUB_PRODUCT_ID = "uk.co.philfdj.fuelcard.yearly";
 var PRIVACY_URL    = "https://philfdj.github.io/fuelcardtracker/privacy.html";
 var TERMS_URL      = "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/";
+
+/* Below this much movement per litre (inc VAT, in pounds) the app calls it no
+   real change rather than telling you to act. 0.01 = 1p a litre. */
+var MIN_SWING = 0.01;
 
 /* true = the whole app needs a subscription. false = reminders and widget only. */
 var HARD_PAYWALL   = false;
@@ -527,7 +531,7 @@ function verdictNow(){
   else if(cur&&nxt){
     var diff=incVat(nxt.exVat)-incVat(cur.exVat);
     o.swing=+(Math.abs(diff)*100).toFixed(2);
-    if(Math.abs(diff)<0.0005){o.state="flat";o.text="No change Monday";}
+    if(Math.abs(diff)<MIN_SWING){o.state="flat";o.text="Barely moving";}
     else if(diff<0){o.state="wait";o.text="Hold for Monday";}
     else{o.state="fill";o.text="Fill before Sunday";}
   }
@@ -727,7 +731,10 @@ function renderTotem(){
   else if(cur&&nxt){
     var diff=+(incVat(nxt.exVat)-incVat(cur.exVat)).toFixed(5);
     var swing=Math.abs(diff),litres=avgLitres()||60;
-    if(swing<0.0005){cls="flat";text="No real change";sub="Same rate either side of the weekend \u2014 fill whenever suits.";}
+    if(swing<MIN_SWING){cls="flat";text="Barely moving";
+      sub=(swing<0.0005?"Same rate either side of the weekend."
+         :"Only "+(swing*100).toFixed(2)+"p a litre between them \u2014 about "+money(swing*litres)+" on a fill.")
+         +" Fill whenever suits.";}
     else if(diff<0){cls="wait";text="Hold on \u2014 fill after Monday";
       sub="Dropping "+(swing*100).toFixed(2)+"p a litre inc VAT. Waiting saves about "+money(swing*litres)+" on a "+Math.round(litres)+"-litre fill.";}
     else{cls="fill";text="Fill up before Sunday night";
@@ -817,7 +824,11 @@ function renderFills(){
     if(state.cards.length>1&&view==="all")bits.push(f.card);
     l2.textContent=bits.join(" \u00b7 ");
     m.appendChild(l1);m.appendChild(l2);
-    var sv=document.createElement("span");sv.className="fsave";sv.textContent=sav===null?"":"+"+money(sav);
+    var sv=document.createElement("span");sv.className="fsave";
+    if(sav!==null){
+      sv.textContent=(sav>=0?"+":"")+money(sav);
+      if(sav<0)sv.style.color="var(--stop)";
+    }
     var pd=document.createElement("button");pd.className="chip "+(f.paid?"on":"off");pd.textContent=f.paid?"paid":"due";
     pd.addEventListener("click",function(){
       guard(sb.from("fills").update({paid:!f.paid}).eq("id",f.id),function(){f.paid=!f.paid;render();});});
@@ -921,7 +932,11 @@ function fillCalc(){
   var ex=rateFor(d);
   if(ex===null){$("fCalc").textContent="No rate logged for that week \u2014 add it on the Rates tab first.";return;}
   var cost=l*incVat(ex),t="Card cost "+money(cost)+" inc VAT ("+money(ex)+"/L ex VAT).";
-  if(!isNaN(fo)&&fo>0)t+=" At the pump that's "+money(l*fo)+" \u2014 saving "+money(l*fo-cost)+", both inc VAT.";
+  if(!isNaN(fo)&&fo>0){
+    var d=l*fo-cost;
+    t+=" At the pump that's "+money(l*fo)+" \u2014 "+
+       (d>=0?"saving "+money(d):money(-d)+" more on the card")+", both inc VAT.";
+  }
   $("fCalc").textContent=t;}
 function saveFill(){
   var l=parseFloat($("fLitres").value),d=$("fDate").value,fo=parseFloat($("fFore").value),err="";
