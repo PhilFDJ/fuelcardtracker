@@ -94,6 +94,8 @@
   .prolinks{margin-top:14px;font-size:11px;color:var(--mute);line-height:1.6}
   .prolinks a{color:var(--mute)}
   .locked{opacity:.45;pointer-events:none}
+  .demobar{margin-bottom:14px;padding:11px 13px;border-radius:10px;background:rgba(69,214,160,.1);border:1px solid rgba(69,214,160,.35);color:var(--go);font-size:12px;line-height:1.5}
+  .demobar b{color:var(--go)}
   .offline{margin-bottom:14px;padding:10px 13px;border-radius:10px;background:rgba(242,179,61,.1);border:1px solid rgba(242,179,61,.35);color:var(--amber);font-size:12px;line-height:1.45}
   #fatal{margin-bottom:14px;padding:12px 14px;border-radius:10px;background:rgba(255,122,102,.12);border:1px solid rgba(255,122,102,.4);color:var(--stop);font-size:12px;line-height:1.5;word-break:break-word}
   .hidden{display:none!important}
@@ -132,17 +134,25 @@
       <button class="btn primary" id="authGo">Sign in</button>
       <button class="btn" id="authSwap">Create an account instead</button>
       <button class="linkbtn" id="authReset" style="width:100%;margin-top:12px">Forgot your password?</button>
+      <div class="rule" style="margin:16px 0 12px"></div>
+      <button class="btn" id="demoGo">Try it with sample data</button>
+      <div class="hint" style="text-align:center">No account needed. Nothing you do is saved.</div>
     </div>
     <div class="legal" id="privacy">
       <b>What this stores.</b> Your email address, and the fuel data you enter: weekly rates, fill-up dates, litres, locations, prices and whether each one is paid. Nothing else &mdash; no card numbers, no payment details, no tracking.<br><br>
       Your data is visible only to you. You can export it or delete your account and everything in it at any time from the Balance tab.
-      <div style="margin-top:14px;opacity:.65">build 2026-08-17-e</div>
+      <div style="margin-top:14px;opacity:.65">build 2026-11-26-a</div>
     </div>
   </div>
 
   <!-- ===== APP ===== -->
   <div id="scrApp" class="hidden">
     <div class="offline hidden" id="offlineBar"></div>
+    <div class="demobar hidden" id="demoBar">
+      <b>Demo mode</b> &mdash; sample data for a fictional van. Add, edit and delete
+      freely: nothing is saved and nothing here is real.
+      <button class="linkbtn" id="demoExit" style="padding:0;display:block;margin-top:6px">Leave the demo</button>
+    </div>
     <div class="who"><span id="whoAmI"></span><button class="linkbtn" id="signOut">Sign out</button></div>
 
     <div class="eyebrow" id="basisEyebrow">Fuel card &middot; &pound; per litre ex VAT</div>
@@ -309,7 +319,7 @@
       <div class="legal">
         <b>Your data.</b> Only you can see it. Export it any time above.<br><br>
         <button class="linkbtn danger" id="deleteAcct" style="padding:0">Delete my account and all my data</button>
-        <div style="margin-top:14px;opacity:.65">build 2026-08-17-e &middot; <span id="platStamp"></span><br><span id="widgetStamp" style="word-break:break-word"></span><br><span id="notifStamp" style="word-break:break-word"></span></div>
+        <div style="margin-top:14px;opacity:.65">build 2026-11-26-a &middot; <span id="platStamp"></span><br><span id="widgetStamp" style="word-break:break-word"></span><br><span id="notifStamp" style="word-break:break-word"></span></div>
       </div>
     </div>
   </div>
@@ -351,7 +361,7 @@ window.addEventListener("unhandledrejection",function(e){
 (function(){
 "use strict";
 var DAY=86400000;
-var sb=null, user=null, busy=false;
+var sb=null, user=null, busy=false, demo=false;
 var state={vat:0.20,cards:["Mine"],rates:[],fills:[],charges:[],showIncVat:false};
 var pro={active:false,price:null,trial:null,expires:null,missing:false,checked:false,comp:false};
 var view="all", mode="signin";
@@ -366,6 +376,205 @@ function money(n){return(n<0?"-\u00A3":"\u00A3")+Math.abs(n).toFixed(2);}
 function show(id){["scrSetup","scrAuth","scrApp","scrLoad"].forEach(function(s){$(s).classList.toggle("hidden",s!==id)});}
 function msg(el,text,cls){el.textContent=text;el.className=cls+(text?"":" hidden");}
 
+/* ---------- demo mode ----------
+   Everything below runs in memory. No network, no database, no account.
+   The sample data is generated relative to today, so it can never go stale. */
+
+function demoSeed(){
+  // Small deterministic generator — same data every time, but always current.
+  var seed=20261126, rnd=function(){seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  var DAYMS=86400000;
+  var today=new Date(); today=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+  var thisMon=mondayOf(today);
+
+  var rates=[], r=1.3410;
+  for(var i=-20;i<=20;i++){
+    var wk=new Date(thisMon.getTime()+i*7*DAYMS);
+    rates.push({id:"dr"+(i+20),weekStart:iso(wk),exVat:+r.toFixed(4)});
+    r+=(rnd()-0.5)*0.10; r=Math.max(1.17,Math.min(1.49,r));
+  }
+  // Make next week dearer, so the verdict panel shows the decision the app exists for.
+  var ci=20;
+  rates[ci].exVat=1.2840;
+  rates[ci+1].exVat=1.4115;
+
+  function rateOn(d){
+    var wk=iso(mondayOf(d));
+    for(var j=0;j<rates.length;j++)if(rates[j].weekStart===wk)return rates[j].exVat;
+    return 1.30;
+  }
+
+  var cards=["Van","Second driver"];
+  var sites=["Shell Towcester","Shell Beaconsfield","BP Membury","Shell Milton Keynes","Esso Northampton"];
+  var fills=[], d=new Date(thisMon.getTime()-20*7*DAYMS), k=0;
+  while(d<=today){
+    var card=rnd()<0.72?cards[0]:cards[1];
+    var litres=+((card===cards[0]?48+rnd()*26:86+rnd()*42)).toFixed(2);
+    var ex=rateOn(d);
+    fills.push({id:"df"+k,card:card,date:iso(d),litres:litres,
+      forecourt:+(ex*1.2*(1.08+rnd()*0.09)).toFixed(4),
+      exVat:null,location:sites[Math.floor(rnd()*sites.length)],
+      paid:d.getTime()<today.getTime()-12*DAYMS});
+    k++;
+    d=new Date(d.getTime()+[3,4,4,5,6][Math.floor(rnd()*5)]*DAYMS);
+  }
+
+  var charges=[
+    {id:"dc0",card:"Van",date:iso(new Date(thisMon.getTime()-7*7*DAYMS)),
+     amount:22.00,note:"Quarterly service charge",paid:true},
+    {id:"dc1",card:"Van",date:iso(new Date(thisMon.getTime()-3*7*DAYMS)),
+     amount:-35.00,note:"Overcharge refund",paid:false}
+  ];
+
+  return {settings:{vat:0.20,cards:cards,show_inc_vat:false},
+          rates:rates,fills:fills,charges:charges};
+}
+
+/* A stand-in for the Supabase client that reads and writes the object above.
+   Only the handful of operations this app actually uses are implemented. */
+function demoClient(seed){
+  var store=seed;
+  var nextId=function(){return "d"+Date.now()+Math.random().toString(36).slice(2,6);};
+
+  function rows(table){
+    if(table==="settings")return [{user_id:"demo",vat:store.settings.vat,
+      cards:store.settings.cards,show_inc_vat:store.settings.show_inc_vat}];
+    if(table==="entitlements")return [];
+    if(table==="rates")return store.rates.map(function(x){
+      return {id:x.id,week_start:x.weekStart,ex_vat:x.exVat};});
+    if(table==="fills")return store.fills.map(function(x){
+      return {id:x.id,card:x.card,fill_date:x.date,litres:x.litres,
+              forecourt:x.forecourt,ex_vat_override:x.exVat,
+              location:x.location,paid:x.paid};});
+    if(table==="charges")return store.charges.map(function(x){
+      return {id:x.id,card:x.card,charge_date:x.date,amount:x.amount,
+              note:x.note,paid:x.paid};});
+    return [];
+  }
+
+  function match(row,filters){
+    for(var i=0;i<filters.length;i++){
+      var col=filters[i][0],val=filters[i][1];
+      if(col==="user_id")continue;
+      if(String(row[col])!==String(val))return false;
+    }
+    return true;
+  }
+
+  function localList(table){
+    return table==="rates"?store.rates:table==="fills"?store.fills:
+           table==="charges"?store.charges:null;
+  }
+
+  function fromDb(table,row){
+    if(table==="rates")return {id:row.id,weekStart:row.week_start,exVat:Number(row.ex_vat)};
+    if(table==="fills")return {id:row.id,card:row.card,date:row.fill_date,
+      litres:Number(row.litres),forecourt:row.forecourt==null?null:Number(row.forecourt),
+      exVat:row.ex_vat_override==null?null:Number(row.ex_vat_override),
+      location:row.location||"",paid:!!row.paid};
+    if(table==="charges")return {id:row.id,card:row.card,date:row.charge_date||null,
+      amount:Number(row.amount),note:row.note||"",paid:!!row.paid};
+    return row;
+  }
+
+  function run(q){
+    var list=localList(q.table);
+    if(q.op==="select"){
+      var out=rows(q.table).filter(function(r){return match(r,q.filters);});
+      return {data:q.single?(out[0]||null):out,error:null};
+    }
+    if(q.op==="insert"||q.op==="upsert"){
+      var recs=Array.isArray(q.payload)?q.payload:[q.payload];
+      var made=[];
+      recs.forEach(function(rec){
+        if(q.table==="settings"){
+          if(typeof rec.vat==="number")store.settings.vat=rec.vat;
+          if(rec.cards)store.settings.cards=rec.cards;
+          if(typeof rec.show_inc_vat==="boolean")store.settings.show_inc_vat=rec.show_inc_vat;
+          made.push(rec); return;
+        }
+        if(!list)return;
+        var row=JSON.parse(JSON.stringify(rec));
+        row.id=row.id||nextId();
+        if(q.table==="rates"){
+          var wk=row.week_start;
+          for(var i=list.length-1;i>=0;i--)if(list[i].weekStart===wk)list.splice(i,1);
+        }
+        list.push(fromDb(q.table,row));
+        made.push(row);
+      });
+      return {data:made,error:null};
+    }
+    if(q.op==="update"){
+      if(q.table==="settings"){
+        if(typeof q.payload.vat==="number")store.settings.vat=q.payload.vat;
+        if(q.payload.cards)store.settings.cards=q.payload.cards;
+        if(typeof q.payload.show_inc_vat==="boolean")store.settings.show_inc_vat=q.payload.show_inc_vat;
+        return {data:[],error:null};
+      }
+      if(list)rows(q.table).forEach(function(r,i){
+        if(!match(r,q.filters))return;
+        var t=list[i];
+        if("paid" in q.payload)t.paid=q.payload.paid;
+        if("card" in q.payload)t.card=q.payload.card;
+      });
+      return {data:[],error:null};
+    }
+    if(q.op==="delete"){
+      if(list){
+        var keep=[];
+        rows(q.table).forEach(function(r,i){ if(!match(r,q.filters))keep.push(list[i]); });
+        list.length=0; keep.forEach(function(x){list.push(x);});
+      }
+      return {data:[],error:null};
+    }
+    return {data:[],error:null};
+  }
+
+  function Q(table){
+    var q={table:table,op:"select",payload:null,filters:[],single:false};
+    q.select=function(){return q};
+    q.order=function(){return q};
+    q.eq=function(c,v){q.filters.push([c,v]);return q};
+    q.maybeSingle=function(){q.single=true;return q};
+    q.insert=function(p){q.op="insert";q.payload=p;return q};
+    q.update=function(p){q.op="update";q.payload=p;return q};
+    q.upsert=function(p){q.op="upsert";q.payload=p;return q};
+    q.delete=function(){q.op="delete";return q};
+    q.then=function(ok,no){return Promise.resolve().then(function(){return run(q);}).then(ok,no);};
+    q.catch=function(f){return q.then(function(r){return r;}).catch(f);};
+    return q;
+  }
+
+  return {
+    from:Q,
+    rpc:function(){return Promise.resolve({data:null,error:null});},
+    auth:{signOut:function(){return Promise.resolve({error:null});},
+          getSession:function(){return Promise.resolve({data:{session:null}});},
+          onAuthStateChange:function(){}}
+  };
+}
+
+function enterDemo(){
+  demo=true;
+  sb=demoClient(demoSeed());
+  user={id:"demo",email:"Demo mode"};
+  pro={active:false,price:null,trial:null,expires:null,missing:false,checked:true,comp:false};
+  $("demoBar").classList.remove("hidden");
+  show("scrLoad");
+  loadAll().then(function(){
+    $("whoAmI").textContent="Sample data";
+    setOffline(false);
+    show("scrApp"); render();
+  }).catch(function(e){ fatal("demo: "+e.message); });
+}
+
+function leaveDemo(){
+  demo=false; sb=null; user=null;
+  $("demoBar").classList.add("hidden");
+  location.reload();
+}
+
 /* ---------- boot ---------- */
 function boot(){
   if(SUPABASE_URL.indexOf("PASTE")===0||SUPABASE_ANON_KEY.indexOf("PASTE")===0){show("scrSetup");return;}
@@ -373,6 +582,7 @@ function boot(){
     fatal("the Supabase library didn't load. In the app, check supabase.js sits next to index.html in www/.");
     return;}
   sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+  window.__realSb=sb;
   sb.auth.getSession().then(function(r){
     if(r.data&&r.data.session){user=r.data.session.user;afterLogin();}
     else{show("scrAuth");}
@@ -469,10 +679,11 @@ function guard(p,onOk){
    .catch(function(e){busy=false;alert("Couldn't save: "+e.message);});
 }
 function cacheKey(){return "fuelcard.cache."+user.id;}
-function writeCache(){try{localStorage.setItem(cacheKey(),JSON.stringify({
+function cacheable(){return !demo;}
+function writeCache(){if(!cacheable())return;try{localStorage.setItem(cacheKey(),JSON.stringify({
   at:Date.now(),vat:state.vat,cards:state.cards,showIncVat:state.showIncVat,
   rates:state.rates,fills:state.fills,charges:state.charges}));}catch(e){}}
-function readCache(){try{var r=localStorage.getItem(cacheKey());return r?JSON.parse(r):null;}catch(e){return null;}}
+function readCache(){if(!cacheable())return null;try{var r=localStorage.getItem(cacheKey());return r?JSON.parse(r):null;}catch(e){return null;}}
 function setOffline(on,when){
   var el=$("offlineBar");el.classList.toggle("hidden",!on);
   if(on){var ago=when?new Date(when).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"earlier";
@@ -621,6 +832,7 @@ function hasPro(){return pro.active||pro.comp;}
 function gated(){return isNative()&&!hasPro();}
 
 function refreshPro(){
+  if(demo){pro.checked=true;renderPro();return;}
   var S=plug("Subscription");
   if(!S){pro.checked=true;renderPro();return;}
   S.status({productId:SUB_PRODUCT_ID}).then(function(r){
@@ -1098,8 +1310,11 @@ $("authSwap").addEventListener("click",function(){setMode(mode==="signin"?"signu
 $("authReset").addEventListener("click",doReset);
 $("pw").addEventListener("keydown",function(e){if(e.key==="Enter")doAuth()});
 $("signOut").addEventListener("click",function(){
+  if(demo){leaveDemo();return;}
   try{if(user)localStorage.removeItem(cacheKey());}catch(e){}
   setOffline(false);sb.auth.signOut();});
+$("demoGo").addEventListener("click",enterDemo);
+$("demoExit").addEventListener("click",leaveDemo);
 $("tabRates").addEventListener("click",function(){showTab("rates")});
 $("tabFills").addEventListener("click",function(){showTab("fills")});
 $("tabBal").addEventListener("click",function(){showTab("bal")});
